@@ -1,0 +1,172 @@
+# fanctl – Config für: MSI H510M-A PRO (MS-7D22) · i9-10900F · RTX 2060 12GB · NVMe
+#
+# Kurven: [[Temperatur °C, Lüfter %], ...] – linear interpoliert.
+# Hat ein Lüfter mehrere Kurven (curve.cpu, curve.gpu, …), gewinnt die höchste.
+# Nach 'sudo fanctl calibrate' min/start/tach mit den gemessenen Werten ersetzen.
+
+[daemon]
+interval_ms  = 1000          # Regeltakt
+reassert_s   = 10            # PWM regelmäßig neu setzen (z. B. nach Suspend)
+socket       = "/run/fanctl.sock"
+socket_group = "wheel"       # Mitglieder dürfen 'fanctl boost/set/auto/profile' ohne sudo
+# Die [fan.*]-Kurven unten bilden das Profil "standard":
+profile_label       = "Balanced"
+profile_description = "Everyday use: quiet at idle, cools quickly under load"
+profile_icon        = "speedometer-symbolic"
+
+# ───────────── Sensoren ─────────────
+# smoothing: EMA pro Sekunde (1 = ungeglättet). Das Package des 10900F springt
+# bei kurzen Lasten um 15–20 °C – geglättet heulen die Lüfter nicht bei jedem Klick auf.
+# critical: wird dieser Wert (ungeglättet) erreicht → ALLE Lüfter sofort 100 %.
+
+[sensor.cpu]
+source    = "hwmon"
+chip      = "coretemp"
+label     = "Package id 0"
+smoothing = 0.3
+critical  = 92               # TjMax 100 °C, Intel "high" 80 °C
+
+[sensor.gpu]
+source    = "nvml"           # RTX 2060: Ziel 83 °C, Drossel 91 °C
+gpu       = 0
+poll_ms   = 2000             # NVML-Abfragen kosten CPU; der GPU-Kühler ist träge genug
+smoothing = 0.6
+critical  = 87
+
+[sensor.nvme]
+source    = "hwmon"
+chip      = "nvme"
+label     = "Composite"
+poll_ms   = 5000             # NVMe ändert sich langsam
+smoothing = 0.5
+critical  = 76               # Laufwerk meldet high = 77.8 °C
+
+# Mainboard-Sensoren (NCT6687D). Alle drei mit gleichem poll_ms → eine einzige
+# Chip-Abfrage alle 3 s (jede kostet ~1,7 ms CPU). Im Lasttest: VRM +10 °C in 6 s und
+# heizt danach nach; PCH und System reagieren nur auf die Gehäuseluft.
+
+[sensor.vrm]
+source    = "hwmon"
+chip      = "nct6687"
+label     = "VRM MOS"          # Spannungswandler der CPU – Schwachstelle der H510-Boards mit i9
+poll_ms   = 3000
+smoothing = 0.5
+critical  = 105                # MOSFETs vertragen ~125 °C, das Board drosselt vorher
+
+[sensor.pch]
+source    = "hwmon"
+chip      = "nct6687"
+label     = "PCH"              # Chipsatz, passiv gekühlt
+poll_ms   = 3000
+smoothing = 0.3
+critical  = 90
+
+[sensor.board]
+source    = "hwmon"
+chip      = "nct6687"
+label     = "System"           # Platinentemperatur ≈ Luft im Gehäuse
+poll_ms   = 3000
+smoothing = 0.3
+critical  = 70
+
+# ───────────── Mainboard-Lüfter (Nuvoton NCT6687D, Treiber nct6687) ─────────────
+# Kalibriert am 20.12.2026: belegt sind nur pwm1 (CPU_FAN1) und pwm3 (SYS_FAN1).
+
+[fan.cpu]
+source     = "hwmon"
+chip       = "nct6687"
+pwm        = 1
+tach       = 1
+min        = 20              # kalibriert: unter 20 % bleibt er konstant bei ~535 RPM (Lüfter-Untergrenze)
+start      = 20              # bleibt nie stehen → kein Anlauf-Kick nötig
+up_rate    = 25              # %/s hochfahren
+down_rate  = 3               # %/s runterfahren (leise, ohne Pumpen)
+hysteresis = 3               # °C
+curve.cpu  = [[40, 20], [55, 30], [65, 42], [72, 58], [80, 80], [86, 100]]   # 20 % = 540, 100 % = 2139 RPM
+curve.vrm  = [[75, 20], [88, 50], [98, 100]]
+
+[fan.sys1]
+source     = "hwmon"
+chip       = "nct6687"
+pwm        = 3
+tach       = 3
+min        = 30              # kalibriert: stoppt bei 20 %, 30 % = 513 RPM
+start      = 35              # kalibriert: läuft ab 30 % wieder an, +5 % Reserve
+down_rate  = 2
+hysteresis = 3
+curve.cpu  = [[50, 30], [65, 38], [78, 60], [88, 90]]   # 30 % = 513, 100 % = 1403 RPM
+curve.gpu  = [[45, 30], [60, 40], [70, 62], [80, 100]]   # GPU heizt das Gehäuse
+curve.nvme = [[50, 30], [65, 55], [72, 100]]
+curve.vrm  = [[60, 30], [75, 45], [85, 70], [95, 100]]   # Abwärme der Spannungswandler raus
+curve.pch  = [[60, 30], [70, 50], [80, 100]]
+curve.board = [[48, 30], [55, 50], [62, 80], [66, 100]]  # Gehäuse heizt sich auf (z. B. beim Spielen)
+
+# SYS_FAN2 (pwm4) ist unbelegt (0 RPM bei 100 %) – kein Eintrag.
+
+# ───────────── Grafikkarte (über NVML, alle GPU-Lüfter) ─────────────
+[fan.gpu]
+source     = "nvml"
+gpu        = 0
+min        = 41              # RTX 2060 erlaubt laut NVML nur 41–100 % (kein Zero-RPM)
+up_rate    = 15
+down_rate  = 2
+hysteresis = 3
+curve.gpu  = [[45, 41], [58, 45], [66, 55], [72, 66], [78, 82], [83, 100]]
+
+# ═════════════════════ Profile ═════════════════════
+# Umschalten: Panel-Widget oder 'fanctl profile NAME'. Bleibt nach Neustart erhalten.
+# Ein Profil überschreibt nur, was es nennt (LÜFTER.schlüssel), der Rest kommt von oben.
+# 'min' kann nie unter die kalibrierten Werte fallen (CPU 20, Gehäuse 30, GPU 41) und die
+# kritischen Grenzen (CPU 92 °C, GPU 87 °C, SSD 76 °C) gelten in jedem Profil.
+
+[profile.leise]
+label       = "Quiet"
+description = "Office, movies, night: whisper quiet, short load spikes are ignored"
+icon        = "audio-volume-low-symbolic"
+# CPU-Lüfter bis 60 °C auf Minimum (540 RPM), langsames Hochfahren
+cpu.curve.cpu   = [[50, 20], [62, 24], [72, 36], [80, 58], [86, 85], [90, 100]]
+cpu.up_rate     = 6
+cpu.down_rate   = 2
+cpu.hysteresis  = 5
+sys1.curve.cpu  = [[60, 30], [75, 38], [84, 60], [90, 90]]
+sys1.curve.gpu  = [[55, 30], [68, 38], [76, 58], [83, 100]]
+sys1.curve.nvme = [[55, 30], [68, 50], [74, 100]]
+sys1.up_rate    = 5
+sys1.hysteresis = 5
+# RTX 2060 darf wärmer werden (Ziel 83 °C), bleibt lange auf 41 %
+gpu.curve.gpu   = [[52, 41], [64, 44], [72, 52], [78, 66], [82, 84], [85, 100]]
+gpu.up_rate     = 6
+gpu.hysteresis  = 4
+
+[profile.gaming]
+label       = "Gaming"
+description = "GPU load: strong graphics card and case cooling, moderate CPU"
+icon        = "applications-games-symbolic"
+# RTX 2060 unter ~72 °C halten → höherer Boost-Takt, keine Drossel
+gpu.curve.gpu   = [[40, 41], [52, 48], [60, 60], [67, 75], [73, 90], [78, 100]]
+gpu.up_rate     = 20
+gpu.down_rate   = 3
+# Gehäuselüfter folgen der GPU, damit deren Abwärme sofort rausgeht
+sys1.curve.gpu  = [[40, 30], [52, 45], [62, 68], [70, 90], [75, 100]]
+sys1.up_rate    = 15
+cpu.curve.cpu   = [[40, 22], [55, 34], [65, 48], [72, 64], [80, 85], [85, 100]]
+
+[profile.leistung]
+label       = "CPU Full Load"
+description = "Compiling, rendering, encoding: aggressive CPU cooling, case follows"
+icon        = "temperature-warm-symbolic"
+# Der 10900F erreicht unter Volllast schnell ~90 °C → früh voll kühlen
+cpu.curve.cpu   = [[40, 25], [50, 36], [60, 55], [68, 76], [75, 92], [80, 100]]
+cpu.up_rate     = 35
+cpu.down_rate   = 4
+cpu.hysteresis  = 4
+sys1.curve.cpu  = [[45, 30], [58, 48], [68, 72], [76, 100]]
+sys1.up_rate    = 20
+
+[profile.max]
+label       = "Maximum"
+description = "All fans at 100 % permanently (benchmarks, heat waves, blowing out dust)"
+icon        = "arrow-up-double-symbolic"
+cpu.min  = 100
+sys1.min = 100
+gpu.min  = 100

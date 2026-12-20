@@ -1,0 +1,18 @@
+[package]
+name = "fanctl"
+version = "0.1.0"
+license = "MIT"
+description = "Zero-dependency fan control daemon with profiles, automation and a KDE Plasma widget"
+repository = "https://github.com/craftking3665/fanctl"
+edition = "2021"
+
+# Bewusst keine Abhängigkeiten: sysfs per pread, NVML per dlopen, eigener Mini-TOML-Parser.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+# unwind (nicht abort), damit Drop die Lüfter auch bei einem Panic an das BIOS zurückgibt
+panic = "unwind"

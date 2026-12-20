@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Id": "local.fanctl.panel",
+        "Name": "Fan Control",
+        "Description": "fanctl: switch fan profiles, boost, temperatures and fan speeds",
+        "Icon": "temperature-normal",
+        "Category": "System Information",
+        "License": "MIT",
+        "Version": "1.0",
+        "Authors": [{ "Name": "fanctl" }]
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

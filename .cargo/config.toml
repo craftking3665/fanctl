@@ -1,0 +1,3 @@
+# Auf genau diese CPU (i9-10900F, Comet Lake) optimieren.
+[build]
+rustflags = ["-C", "target-cpu=native"]
