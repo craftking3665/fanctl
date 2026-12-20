@@ -1,5 +1,5 @@
 [Unit]
-Description=fanctl – Lüftersteuerung (NCT6687D + NVIDIA)
+Description=fanctl – fan control daemon
 After=systemd-modules-load.service nvidia-persistenced.service
 Wants=systemd-modules-load.service
 
@@ -7,15 +7,15 @@ Wants=systemd-modules-load.service
 Type=notify
 NotifyAccess=main
 ExecStart=/usr/local/bin/fanctl -c /etc/fanctl.toml run
-# Auch nach Absturz/SIGKILL: Lüfter an BIOS/Treiber zurückgeben
+# Also after a crash/SIGKILL: hand the fans back to BIOS/driver
 ExecStopPost=/usr/local/bin/fanctl restore
-# Merkt sich das gewählte Profil (/var/lib/fanctl/profile)
+# Remembers the chosen profile and automation rules (/var/lib/fanctl)
 StateDirectory=fanctl
 Restart=on-failure
 RestartSec=2
 Nice=-5
 MemoryMax=64M
-# Härtung (Zugriff auf /sys und /dev/nvidia* bleibt erlaubt)
+# Hardening (access to /sys and /dev/nvidia* stays allowed)
 ProtectSystem=full
 ProtectHome=true
 PrivateTmp=true

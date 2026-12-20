@@ -1,5 +1,5 @@
-//! Minimales Signal-Handling ohne libc-Crate: SIGINT/SIGTERM/SIGHUP setzen ein Flag,
-//! die Hauptschleife prüft es spätestens nach einem Tick und gibt die Lüfter zurück.
+//! Minimal signal handling without the libc crate: SIGINT/SIGTERM/SIGHUP set a flag;
+//! the main loop checks it at least once per tick and hands the fans back.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

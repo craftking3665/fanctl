@@ -1,5 +1,5 @@
-//! sysfs/hwmon-Zugriff. Dateien bleiben offen und werden per `pread(fd, buf, 0)`
-//! neu gelesen – kein open/close pro Tick, keine Heap-Allokation im Regelpfad.
+//! sysfs/hwmon access. Files stay open and are re-read with `pread(fd, buf, 0)` –
+//! no open/close per tick, no heap allocation in the control path.
 
 use crate::nvml::Nvml;
 use std::fs::{self, File, OpenOptions};
@@ -28,7 +28,7 @@ impl Attr {
         std::str::from_utf8(&b[..n])
             .ok()
             .and_then(|s| s.trim().parse().ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "keine Zahl"))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a number"))
     }
 
     #[inline]
@@ -54,7 +54,7 @@ fn hwmon_num(p: &Path) -> u32 {
         .unwrap_or(u32::MAX)
 }
 
-/// Alle hwmon-Chips als (Pfad, Name), nach Nummer sortiert.
+/// All hwmon chips as (path, name), sorted by number.
 pub fn chips() -> Vec<(PathBuf, String)> {
     let mut v: Vec<(PathBuf, String)> = fs::read_dir(HWMON)
         .into_iter()
@@ -70,7 +70,7 @@ pub fn chips() -> Vec<(PathBuf, String)> {
     v
 }
 
-/// hwmonN wird bei jedem Boot neu vergeben – deshalb immer über den Namen auflösen.
+/// hwmonN is reassigned on every boot – so always resolve by name.
 pub fn find_chip(name: &str) -> Result<PathBuf, String> {
     let all = chips();
     all.iter()
@@ -80,10 +80,10 @@ pub fn find_chip(name: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| {
             let names: Vec<&str> = all.iter().map(|(_, n)| n.as_str()).collect();
             format!(
-                "hwmon-Chip '{name}' nicht gefunden (vorhanden: {}){}",
+                "hwmon chip '{name}' not found (available: {}){}",
                 names.join(", "),
                 if name.starts_with("nct") {
-                    " – ist der Treiber nct6687 geladen? Siehe README."
+                    " – is the nct6687 driver loaded? See the README."
                 } else {
                     ""
                 }
@@ -91,7 +91,7 @@ pub fn find_chip(name: &str) -> Result<PathBuf, String> {
         })
 }
 
-/// Nummern N aller Einträge `{prefix}N{suffix}` in einem Verzeichnis.
+/// Numbers N of all entries `{prefix}N{suffix}` in a directory.
 pub fn indices(dir: &Path, prefix: &str, suffix: &str) -> Vec<u32> {
     let mut v: Vec<u32> = fs::read_dir(dir)
         .into_iter()
@@ -117,7 +117,7 @@ pub fn find_temp(dir: &Path, label: Option<&str>, input: Option<u32>) -> Result<
         return if p.exists() {
             Ok(p)
         } else {
-            Err(format!("{} existiert nicht", p.display()))
+            Err(format!("{} does not exist", p.display()))
         };
     }
     let label = label.unwrap_or_default();
@@ -130,7 +130,7 @@ pub fn find_temp(dir: &Path, label: Option<&str>, input: Option<u32>) -> Result<
         avail.push(l);
     }
     Err(format!(
-        "Sensor '{label}' in {} nicht gefunden (vorhanden: {})",
+        "sensor '{label}' not found in {} (available: {})",
         dir.display(),
         avail.join(", ")
     ))
@@ -140,7 +140,7 @@ fn val(p: &Path) -> String {
     read_str(p).unwrap_or_else(|| "?".into())
 }
 
-/// `fanctl detect`: alles anzeigen, was sich steuern oder messen lässt.
+/// `fanctl detect`: show everything that can be measured or controlled.
 pub fn detect() -> Result<(), String> {
     let mut any_pwm = false;
     for (p, name) in chips() {
@@ -171,7 +171,7 @@ pub fn detect() -> Result<(), String> {
             let pct = pv.map(|v| format!("{:.0} %", v / 2.55)).unwrap_or_else(|| "?".into());
             println!(
                 "    pwm{n:<4} {:<22} {pct} (enable={})",
-                format!("Wert {}", pv.map(|v| v.to_string()).unwrap_or("?".into())),
+                format!("value {}", pv.map(|v| v.to_string()).unwrap_or("?".into())),
                 val(&p.join(format!("pwm{n}_enable")))
             );
         }
@@ -183,29 +183,29 @@ pub fn detect() -> Result<(), String> {
                 let Ok(d) = nv.device(i) else { continue };
                 println!("■ NVIDIA GPU {i}: {}  (source = \"nvml\", gpu = {i})", nv.name(d).unwrap_or_default());
                 if let Ok(t) = nv.temp(d) {
-                    println!("    Temperatur             {t} °C");
+                    println!("    Temperature            {t} °C");
                 }
                 let nf = nv.num_fans(d).unwrap_or(0);
                 for f in 0..nf {
                     println!(
-                        "    Lüfter {f}               {} %",
+                        "    Fan {f}                  {} %",
                         nv.fan_speed(d, f).map(|v| v.to_string()).unwrap_or("?".into())
                     );
                 }
                 if let Ok((lo, hi)) = nv.min_max(d) {
-                    println!("    erlaubter Bereich      {lo}–{hi} %");
+                    println!("    allowed range          {lo}–{hi} %");
                 }
             }
         }
-        Err(e) => println!("■ NVML nicht verfügbar: {e}"),
+        Err(e) => println!("■ NVML not available: {e}"),
     }
 
     if !any_pwm {
         println!(
-            "\n⚠ Kein Mainboard-PWM gefunden. Dein MSI H510M-A PRO nutzt einen Nuvoton NCT6687D\n  \
-             (ACPI reserviert 0x0A20–0x0A2F). Treiber installieren:\n    \
+            "\n⚠ No mainboard PWM found. Many MSI boards use a Nuvoton NCT6687D, which needs\n  \
+             an out-of-tree driver (https://github.com/Fred78290/nct6687d), e.g. on Arch:\n    \
              paru -S nct6687d-dkms-git && sudo modprobe nct6687\n  \
-             Danach erneut 'fanctl detect'."
+             Then run 'fanctl detect' again."
         );
     }
     Ok(())

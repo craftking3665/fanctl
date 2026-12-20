@@ -1,11 +1,11 @@
-//! Automatik: wählt das Profil nach Uhrzeit oder laufendem Programm.
+//! Automation: picks the profile by time of day or running program.
 //!
-//! Regeln stehen in /var/lib/fanctl/automation.toml und werden über das Widget bzw.
-//! `fanctl rule …` gepflegt (kein sudo nötig). Die erste passende Regel gewinnt;
-//! passt keine, gilt das zuletzt von Hand gewählte Profil.
+//! Rules live in /var/lib/fanctl/automation.toml and are managed through the widget
+//! or `fanctl rule …` (no sudo needed). The first matching rule wins; if none
+//! matches, the profile last picked by hand applies.
 //!
-//! Kosten: alle 5 s ein `readdir(/proc)`. Den Namen eines Prozesses liest fanctl nur
-//! bei den ersten zwei Sichtungen (fork+exec), danach kommt er aus dem Cache.
+//! Cost: one `readdir(/proc)` every 5 s. fanctl reads a process name only the first
+//! two times it sees the process (fork+exec); after that it comes from the cache.
 
 use crate::config;
 use std::collections::HashMap;
@@ -16,11 +16,11 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 pub const EVAL_EVERY: Duration = Duration::from_secs(5);
-/// Programm-Regel bleibt nach Programmende noch so lange aktiv (Ladebildschirme,
-/// Launcher-Neustarts) – verhindert hektisches Hin- und Herschalten.
+/// A program rule stays active this long after the program exits (loading screens,
+/// launcher restarts) – prevents flip-flopping.
 pub const LINGER: Duration = Duration::from_secs(20);
 
-// ───────────── Ortszeit über libc (std kennt keine Zeitzonen) ─────────────
+// ───────────── Local time via libc (std knows no time zones) ──────────────
 
 #[repr(C)]
 struct Tm {
@@ -42,7 +42,7 @@ extern "C" {
     fn tzset();
 }
 
-/// (Minuten seit Mitternacht, Wochentag 0 = Montag … 6 = Sonntag)
+/// (minutes since midnight, weekday 0 = Monday … 6 = Sunday)
 pub fn local_now() -> (u16, u8) {
     unsafe {
         let t = time(std::ptr::null_mut());
@@ -54,7 +54,7 @@ pub fn local_now() -> (u16, u8) {
     }
 }
 
-// ───────────── Tage & Zeiten ─────────────
+// ───────────── Days & times ─────────────
 
 const DAY_EN: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_ALIAS: [&[&str]; 7] = [
@@ -77,7 +77,7 @@ fn day_idx(s: &str) -> Result<u8, String> {
         .ok_or_else(|| format!("unknown day '{s}' (mon … sun)"))
 }
 
-/// "", "all", "mon-fri", "sat-sun", "mon,wed,fri" (auch deutsch: mo-fr, sa-so)
+/// "", "all", "mon-fri", "sat-sun", "mon,wed,fri" (German aliases too: mo-fr, sa-so)
 pub fn parse_days(s: &str) -> Result<u8, String> {
     let s = s.trim().to_lowercase();
     if matches!(s.as_str(), "" | "all" | "daily" | "every day" | "täglich") {
@@ -127,11 +127,11 @@ pub fn hm(v: u16) -> String {
     format!("{:02}:{:02}", v / 60, v % 60)
 }
 
-// ───────────── Regeln ─────────────
+// ───────────── Rules ─────────────
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cond {
-    /// Prozessname, `*` als Platzhalter, `@steam` = irgendein Steam-Spiel
+    /// process name, `*` as wildcard, `@steam` = any Steam game
     Program(String),
     Time { from: u16, to: u16, days: u8 },
 }
@@ -171,7 +171,7 @@ impl Rule {
     }
 }
 
-/// Einfacher Platzhalter-Vergleich (`*`), beide Seiten bereits klein geschrieben.
+/// Simple wildcard match (`*`), both sides already lower-case.
 fn glob(pat: &[u8], s: &[u8]) -> bool {
     let (mut p, mut i, mut star, mut mark) = (0, 0, usize::MAX, 0);
     while i < s.len() {
@@ -196,11 +196,11 @@ fn glob(pat: &[u8], s: &[u8]) -> bool {
     p == pat.len()
 }
 
-// ───────────── Prozesse ─────────────
+// ───────────── Processes ─────────────
 
 struct Proc {
     comm: Box<str>,
-    exe: Option<Box<str>>, // Basisname aus argv[0], falls comm abgeschnitten sein kann
+    exe: Option<Box<str>>, // basename of argv[0], in case comm may be truncated
     steam: bool,
     gen: u32,
     reads: u8,
@@ -224,14 +224,14 @@ fn read_proc(pid: u32, gen: u32, reads: u8) -> Option<Proc> {
             if !base.is_empty() {
                 exe = Some(String::from_utf8_lossy(base).to_lowercase().into_boxed_str());
             }
-            // Steam startet Spiele als: reaper SteamLaunch AppId=… -- …
+            // Steam launches games as: reaper SteamLaunch AppId=… -- …
             steam = comm == "reaper" && c.windows(11).any(|w| w == b"SteamLaunch");
         }
     }
     Some(Proc { comm: comm.into_boxed_str(), exe, steam, gen, reads })
 }
 
-// ───────────── Automatik ─────────────
+// ───────────── Automation ─────────────
 
 pub struct Auto {
     pub enabled: bool,
@@ -261,16 +261,16 @@ impl Auto {
         match fs::read_to_string(&a.path) {
             Ok(src) => {
                 if let Err(e) = a.parse(&src) {
-                    eprintln!("Warnung: {}: {e} – Automatik aus", a.path);
+                    eprintln!("Warning: {}: {e} – automation off", a.path);
                     a.enabled = false;
                     a.rules.clear();
                 }
             }
             Err(_) => {
-                // Startregeln: Spiele → Gaming, nachts → Leise
+                // Starter rules: games → Gaming, night → Quiet
                 a.rules = vec![
-                    Rule::program("@steam", "gaming").expect("gültig"),
-                    Rule::time("23:00", "07:00", "", "leise").expect("gültig"),
+                    Rule::program("@steam", "gaming").expect("valid"),
+                    Rule::time("23:00", "07:00", "", "quiet").expect("valid"),
                 ];
                 a.save();
             }
@@ -291,7 +291,7 @@ impl Auto {
                     self.enabled = *b;
                 }
             } else if t.name.starts_with("rule.") {
-                let profile = get("profile").ok_or_else(|| format!("[{}]: profile missing", t.name))?;
+                let profile = config::legacy_id(&get("profile").ok_or_else(|| format!("[{}]: profile missing", t.name))?).to_string();
                 let r = match get("program") {
                     Some(p) => Rule::program(&p, &profile)?,
                     None => Rule::time(
@@ -333,7 +333,7 @@ impl Auto {
             let _ = fs::create_dir_all(dir);
         }
         if let Err(e) = fs::write(&self.path, s) {
-            eprintln!("Warnung: Automatik nicht gespeichert ({}): {e}", self.path);
+            eprintln!("Warning: automation not saved ({}): {e}", self.path);
         }
     }
 
@@ -344,7 +344,7 @@ impl Auto {
         for e in rd.flatten() {
             let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
             match self.procs.get_mut(&pid) {
-                // Zweimal gelesen (vor/nach exec) → Name steht fest
+                // read twice (before/after exec) → the name is final
                 Some(p) if p.reads >= 2 => p.gen = g,
                 other => {
                     let reads = other.map(|p| p.reads + 1).unwrap_or(1);
@@ -371,7 +371,7 @@ impl Auto {
         })
     }
 
-    /// Regeln auswerten; setzt `active`/`reason`.
+    /// Evaluate the rules; sets `active`/`reason`.
     pub fn eval(&mut self, now: Instant, known: impl Fn(&str) -> bool) {
         self.next = now + EVAL_EVERY;
         self.active = None;

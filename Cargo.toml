@@ -6,7 +6,7 @@ description = "Zero-dependency fan control daemon with profiles, automation and 
 repository = "https://github.com/craftking3665/fanctl"
 edition = "2021"
 
-# Bewusst keine Abhängigkeiten: sysfs per pread, NVML per dlopen, eigener Mini-TOML-Parser.
+# No dependencies on purpose: sysfs via pread, NVML via dlopen, own mini TOML parser.
 [dependencies]
 
 [profile.release]
@@ -14,5 +14,5 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = true
-# unwind (nicht abort), damit Drop die Lüfter auch bei einem Panic an das BIOS zurückgibt
+# unwind (not abort), so Drop hands the fans back to the BIOS even on a panic
 panic = "unwind"

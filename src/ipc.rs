@@ -1,5 +1,5 @@
-//! Steuer-Socket: Unix-Datagram unter /run/fanctl.sock (0660, Gruppe aus Config).
-//! Der Client bindet eine abstrakte Adresse, damit der Daemon antworten kann.
+//! Control socket: Unix datagram at /run/fanctl.sock (0660, group from the config).
+//! The client binds an abstract address so the daemon can reply.
 
 use crate::DEFAULT_SOCKET;
 use std::fs;
@@ -17,7 +17,7 @@ pub fn socket_path() -> String {
         return DEFAULT_SOCKET.into();
     }
     if let Ok(d) = std::env::var("XDG_RUNTIME_DIR") {
-        let p = format!("{d}/fanctl.sock"); // vom --dry-run-Daemon
+        let p = format!("{d}/fanctl.sock"); // from a --dry-run daemon
         if Path::new(&p).exists() {
             return p;
         }
@@ -30,17 +30,17 @@ pub fn request(path: &str, msg: &str) -> Result<String, String> {
     let addr = SocketAddr::from_abstract_name(name.as_bytes()).map_err(|e| e.to_string())?;
     let s = UnixDatagram::bind_addr(&addr).map_err(|e| format!("Socket: {e}"))?;
     s.connect(path)
-        .map_err(|e| format!("Daemon nicht erreichbar ({path}): {e} – läuft 'systemctl status fanctl'?"))?;
+        .map_err(|e| format!("daemon not reachable ({path}): {e} – is it running? 'systemctl status fanctl'"))?;
     s.set_read_timeout(Some(Duration::from_secs(3))).ok();
-    s.send(msg.as_bytes()).map_err(|e| format!("Senden: {e}"))?;
+    s.send(msg.as_bytes()).map_err(|e| format!("send: {e}"))?;
     let mut buf = vec![0u8; 64 * 1024];
-    let n = s.recv(&mut buf).map_err(|e| format!("keine Antwort vom Daemon: {e}"))?;
+    let n = s.recv(&mut buf).map_err(|e| format!("no reply from the daemon: {e}"))?;
     Ok(String::from_utf8_lossy(&buf[..n]).into_owned())
 }
 
 pub fn client(args: &[String]) -> Result<(), String> {
     let r = request(&socket_path(), &args.join(" "))?;
-    if let Some(e) = r.strip_prefix("Fehler: ") {
+    if let Some(e) = r.strip_prefix("Error: ") {
         return Err(e.trim_end().to_string());
     }
     print!("{r}");
@@ -64,7 +64,7 @@ pub fn bind_server(path: &str, group: Option<&str>) -> Result<UnixDatagram, Stri
                 0o660
             }
             None => {
-                eprintln!("Warnung: Gruppe '{g}' unbekannt – Socket nur für root");
+                eprintln!("Warning: unknown group '{g}' – socket is root-only");
                 0o600
             }
         }

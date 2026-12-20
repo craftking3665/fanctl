@@ -1,5 +1,5 @@
-//! Config im TOML-Format (Teilmenge: Sektionen, Strings, Zahlen, Bools, Arrays –
-//! auch mehrzeilig). Eigener kleiner Parser, damit fanctl ohne Crates auskommt.
+//! Config in TOML format (subset: sections, strings, numbers, bools, arrays –
+//! also multi-line). A small parser of its own, so fanctl needs no crates.
 
 use std::fs;
 use std::time::Duration;
@@ -65,19 +65,19 @@ impl P<'_> {
     fn value(&mut self) -> Result<Value, String> {
         self.ws();
         match self.s.get(self.i) {
-            None => Err("Wert fehlt".into()),
+            None => Err("value missing".into()),
             Some(b'"') => {
                 self.i += 1;
                 let mut out = Vec::new();
                 loop {
                     match self.s.get(self.i) {
-                        None => return Err("String nicht geschlossen".into()),
+                        None => return Err("unterminated string".into()),
                         Some(b'"') => {
                             self.i += 1;
                             break;
                         }
                         Some(b'\\') => {
-                            let c = *self.s.get(self.i + 1).ok_or("String nicht geschlossen")?;
+                            let c = *self.s.get(self.i + 1).ok_or("unterminated string")?;
                             out.push(match c {
                                 b'n' => b'\n',
                                 b't' => b'\t',
@@ -91,7 +91,7 @@ impl P<'_> {
                         }
                     }
                 }
-                String::from_utf8(out).map(Value::Str).map_err(|_| "ungültiges UTF-8".into())
+                String::from_utf8(out).map(Value::Str).map_err(|_| "invalid UTF-8".into())
             }
             Some(b'[') => {
                 self.i += 1;
@@ -103,7 +103,7 @@ impl P<'_> {
                             self.i += 1;
                             break;
                         }
-                        None => return Err("']' fehlt".into()),
+                        None => return Err("']' missing".into()),
                         _ => {}
                     }
                     v.push(self.value()?);
@@ -114,7 +114,7 @@ impl P<'_> {
                             self.i += 1;
                             break;
                         }
-                        _ => return Err("',' oder ']' erwartet".into()),
+                        _ => return Err("',' or ']' expected".into()),
                     }
                 }
                 Ok(Value::Arr(v))
@@ -132,7 +132,7 @@ impl P<'_> {
                         .replace('_', "")
                         .parse::<f64>()
                         .map(Value::Num)
-                        .map_err(|_| format!("ungültiger Wert '{tok}' (Text bitte in \"...\")")),
+                        .map_err(|_| format!("invalid value '{tok}' (put text in \"...\")")),
                 }
             }
         }
@@ -157,9 +157,9 @@ pub fn parse(src: &str) -> Result<Vec<Table>, String> {
                     .and_then(|s| s.strip_suffix(']'))
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| format!("Zeile {ln}: ungültige Sektion '{t}'"))?;
+                    .ok_or_else(|| format!("line {ln}: invalid section '{t}'"))?;
                 if tables.iter().any(|x| x.name == name) {
-                    return Err(format!("Zeile {ln}: Sektion [{name}] doppelt"));
+                    return Err(format!("line {ln}: duplicate section [{name}]"));
                 }
                 tables.push(Table { name: name.to_string(), entries: vec![] });
                 continue;
@@ -174,30 +174,39 @@ pub fn parse(src: &str) -> Result<Vec<Table>, String> {
         let stmt = std::mem::take(&mut pending);
         let (k, v) = stmt
             .split_once('=')
-            .ok_or_else(|| format!("Zeile {pending_line}: 'schlüssel = wert' erwartet"))?;
+            .ok_or_else(|| format!("line {pending_line}: 'key = value' expected"))?;
         let key = k.trim().trim_matches('"').to_string();
         if key.is_empty() {
-            return Err(format!("Zeile {pending_line}: Schlüssel fehlt"));
+            return Err(format!("line {pending_line}: key missing"));
         }
         let mut p = P { s: v.as_bytes(), i: 0 };
-        let val = p.value().map_err(|e| format!("Zeile {pending_line}: {e}"))?;
+        let val = p.value().map_err(|e| format!("line {pending_line}: {e}"))?;
         p.ws();
         if p.i < p.s.len() {
-            return Err(format!("Zeile {pending_line}: unerwartete Zeichen nach dem Wert"));
+            return Err(format!("line {pending_line}: unexpected characters after the value"));
         }
-        let tbl = tables.last_mut().expect("immer mindestens eine Tabelle");
+        let tbl = tables.last_mut().expect("always at least one table");
         if tbl.entries.iter().any(|e| e.0 == key) {
-            return Err(format!("Zeile {pending_line}: '{key}' doppelt"));
+            return Err(format!("line {pending_line}: duplicate '{key}'"));
         }
         tbl.entries.push((key, val, pending_line));
     }
     if !pending.is_empty() {
-        return Err(format!("Zeile {pending_line}: Array nicht geschlossen"));
+        return Err(format!("line {pending_line}: unterminated array"));
     }
     Ok(tables)
 }
 
-// ───────────────────────────── Typisierte Config ─────────────────────────────
+/// Profile ids of earlier versions → current ids (keeps saved state and rules working).
+pub fn legacy_id(id: &str) -> &str {
+    match id {
+        "leise" => "quiet",
+        "leistung" => "fullload",
+        o => o,
+    }
+}
+
+// ───────────────────────────── Typed config ──────────────────────────────────
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -207,12 +216,12 @@ pub struct Config {
     pub socket_group: Option<String>,
     pub sensors: Vec<SensorCfg>,
     pub fans: Vec<FanCfg>,
-    /// Profil 0 = Grundeinstellung aus den [fan.*]-Sektionen
+    /// Profile 0 = base settings from the [fan.*] sections
     pub profiles: Vec<ProfileCfg>,
     pub state_dir: String,
 }
 
-/// Ein Profil überschreibt einzelne Werte/Kurven der Lüfter.
+/// A profile overrides individual fan values/curves.
 #[derive(Debug, Clone)]
 pub struct ProfileCfg {
     pub id: String,
@@ -229,13 +238,13 @@ pub struct FanPatch {
     pub up_rate: Option<f64>,
     pub down_rate: Option<f64>,
     pub hysteresis: Option<f64>,
-    /// ersetzt/ergänzt die Kurve dieses Sensors
+    /// replaces/adds the curve for this sensor
     pub curves: Vec<(String, Vec<(f64, f64)>)>,
 }
 
 impl FanCfg {
-    /// Profil anwenden. `min` kann nie unter die kalibrierte Grundeinstellung fallen
-    /// (sonst bleibt der Lüfter stehen).
+    /// Apply a profile. `min` can never drop below the calibrated base value
+    /// (otherwise the fan would stall).
     pub fn patched(&self, p: &FanPatch) -> FanCfg {
         let mut f = self.clone();
         if let Some(v) = p.min {
@@ -274,11 +283,11 @@ pub enum SensorSrc {
 pub struct SensorCfg {
     pub name: String,
     pub src: SensorSrc,
-    /// EMA-Faktor pro Sekunde (1 = keine Glättung)
+    /// EMA factor per second (1 = no smoothing)
     pub smoothing: f64,
     pub critical: f64,
     pub offset: f64,
-    /// Lese-Intervall dieses Sensors (≥ Regeltakt)
+    /// read interval of this sensor (≥ control interval)
     pub poll: Duration,
 }
 
@@ -312,7 +321,7 @@ impl Table {
         match self.get(k) {
             None => Ok(None),
             Some(Value::Num(n)) => Ok(Some(*n)),
-            Some(_) => Err(self.err(k, "Zahl erwartet")),
+            Some(_) => Err(self.err(k, "number expected")),
         }
     }
     fn num_or(&self, k: &str, d: f64) -> Result<f64, String> {
@@ -323,27 +332,27 @@ impl Table {
         if (0.0..=100.0).contains(&v) {
             Ok(v)
         } else {
-            Err(self.err(k, "muss zwischen 0 und 100 liegen"))
+            Err(self.err(k, "must be between 0 and 100"))
         }
     }
     fn idx(&self, k: &str) -> Result<Option<u32>, String> {
         match self.num(k)? {
             None => Ok(None),
             Some(n) if n >= 0.0 && n.fract() == 0.0 && n < u32::MAX as f64 => Ok(Some(n as u32)),
-            Some(_) => Err(self.err(k, "ganze Zahl ≥ 0 erwartet")),
+            Some(_) => Err(self.err(k, "integer ≥ 0 expected")),
         }
     }
     fn text(&self, k: &str) -> Result<Option<String>, String> {
         match self.get(k) {
             None => Ok(None),
             Some(Value::Str(s)) => Ok(Some(s.clone())),
-            Some(_) => Err(self.err(k, "Text in \"...\" erwartet")),
+            Some(_) => Err(self.err(k, "text in \"...\" expected")),
         }
     }
     fn allow(&self, keys: &[&str], prefix: Option<&str>) -> Result<(), String> {
         for (k, _, ln) in &self.entries {
             if !keys.contains(&k.as_str()) && !prefix.is_some_and(|p| k.starts_with(p)) {
-                return Err(format!("Zeile {ln}: unbekannter Schlüssel '{k}' in [{}]", self.name));
+                return Err(format!("line {ln}: unknown key '{k}' in [{}]", self.name));
             }
         }
         Ok(())
@@ -351,7 +360,7 @@ impl Table {
 }
 
 fn points(t: &Table, key: &str, v: &Value) -> Result<Vec<(f64, f64)>, String> {
-    let bad = || t.err(key, "erwartet [[temp, prozent], ...]");
+    let bad = || t.err(key, "expected [[temp, percent], ...]");
     let Value::Arr(items) = v else { return Err(bad()) };
     let mut pts = Vec::with_capacity(items.len());
     for it in items {
@@ -364,15 +373,15 @@ fn points(t: &Table, key: &str, v: &Value) -> Result<Vec<(f64, f64)>, String> {
         }
     }
     if pts.is_empty() {
-        return Err(t.err(key, "Kurve ist leer"));
+        return Err(t.err(key, "curve is empty"));
     }
     for w in pts.windows(2) {
         if w[1].0 <= w[0].0 {
-            return Err(t.err(key, "Temperaturen müssen aufsteigend sein"));
+            return Err(t.err(key, "temperatures must be ascending"));
         }
     }
     if pts.iter().any(|p| !(0.0..=100.0).contains(&p.1)) {
-        return Err(t.err(key, "Prozentwerte müssen zwischen 0 und 100 liegen"));
+        return Err(t.err(key, "percentages must be between 0 and 100"));
     }
     Ok(pts)
 }
@@ -392,7 +401,7 @@ pub fn from_str(src: &str) -> Result<Config, String> {
         fans: vec![],
         profiles: vec![ProfileCfg {
             id: "standard".into(),
-            label: "Ausgewogen".into(),
+            label: "Balanced".into(),
             desc: String::new(),
             icon: "speedometer-symbolic".into(),
             patches: vec![],
@@ -402,7 +411,7 @@ pub fn from_str(src: &str) -> Result<Config, String> {
     for t in parse(src)? {
         if t.name.is_empty() {
             if let Some((k, _, ln)) = t.entries.first() {
-                return Err(format!("Zeile {ln}: '{k}' steht außerhalb einer Sektion"));
+                return Err(format!("line {ln}: '{k}' is outside of a section"));
             }
         } else if t.name == "daemon" {
             t.allow(
@@ -432,20 +441,20 @@ pub fn from_str(src: &str) -> Result<Config, String> {
             t.allow(&["source", "chip", "label", "input", "gpu", "smoothing", "critical", "offset", "poll_ms"], None)?;
             let src = match t.text("source")?.as_deref().unwrap_or("hwmon") {
                 "hwmon" => {
-                    let chip = t.text("chip")?.ok_or_else(|| t.err("chip", "fehlt"))?;
+                    let chip = t.text("chip")?.ok_or_else(|| t.err("chip", "missing"))?;
                     let label = t.text("label")?;
                     let input = t.idx("input")?;
                     if label.is_none() && input.is_none() {
-                        return Err(t.err("label", "'label' oder 'input' angeben"));
+                        return Err(t.err("label", "give 'label' or 'input'"));
                     }
                     SensorSrc::Hwmon { chip, label, input }
                 }
                 "nvml" | "nvidia" => SensorSrc::Nvml { gpu: t.idx("gpu")?.unwrap_or(0) },
-                o => return Err(t.err("source", &format!("'{o}' unbekannt (hwmon|nvml)"))),
+                o => return Err(t.err("source", &format!("unknown '{o}' (hwmon|nvml)"))),
             };
             let smoothing = t.num_or("smoothing", 1.0)?;
             if !(smoothing > 0.0 && smoothing <= 1.0) {
-                return Err(t.err("smoothing", "muss in (0, 1] liegen"));
+                return Err(t.err("smoothing", "must be in (0, 1]"));
             }
             cfg.sensors.push(SensorCfg {
                 name: name.to_string(),
@@ -462,17 +471,17 @@ pub fn from_str(src: &str) -> Result<Config, String> {
             )?;
             let src = match t.text("source")?.as_deref().unwrap_or("hwmon") {
                 "hwmon" => {
-                    let chip = t.text("chip")?.ok_or_else(|| t.err("chip", "fehlt"))?;
-                    let pwm = t.idx("pwm")?.ok_or_else(|| t.err("pwm", "fehlt"))?;
+                    let chip = t.text("chip")?.ok_or_else(|| t.err("chip", "missing"))?;
+                    let pwm = t.idx("pwm")?.ok_or_else(|| t.err("pwm", "missing"))?;
                     FanSrc::Hwmon { chip, pwm, tach: t.idx("tach")?.unwrap_or(pwm) }
                 }
                 "nvml" | "nvidia" => FanSrc::Nvml { gpu: t.idx("gpu")?.unwrap_or(0), fan: t.idx("fan")? },
-                o => return Err(t.err("source", &format!("'{o}' unbekannt (hwmon|nvml)"))),
+                o => return Err(t.err("source", &format!("unknown '{o}' (hwmon|nvml)"))),
             };
             let min = t.pct("min", 20.0)?;
             let max = t.pct("max", 100.0)?;
             if min > max {
-                return Err(t.err("min", "größer als max"));
+                return Err(t.err("min", "greater than max"));
             }
             let mut curves = Vec::new();
             for (k, v, _) in &t.entries {
@@ -481,7 +490,7 @@ pub fn from_str(src: &str) -> Result<Config, String> {
                 }
             }
             if curves.is_empty() {
-                return Err(format!("[{}]: mindestens eine Kurve 'curve.SENSOR = [...]' nötig", t.name));
+                return Err(format!("[{}]: needs at least one curve 'curve.SENSOR = [...]'", t.name));
             }
             cfg.fans.push(FanCfg {
                 name: name.to_string(),
@@ -496,7 +505,7 @@ pub fn from_str(src: &str) -> Result<Config, String> {
             });
         } else if let Some(id) = t.name.strip_prefix("profile.") {
             if id == "standard" || id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
-                return Err(format!("[{}]: ungültiger Profilname (a-z, 0-9, _ -; 'standard' ist reserviert)", t.name));
+                return Err(format!("[{}]: invalid profile name (a-z, 0-9, _ -; 'standard' is reserved)", t.name));
             }
             let mut patches: Vec<(String, FanPatch)> = Vec::new();
             let (mut label, mut desc, mut icon) = (id.to_string(), String::new(), "fan-symbolic".to_string());
@@ -508,7 +517,7 @@ pub fn from_str(src: &str) -> Result<Config, String> {
                     _ => {
                         let (fan, key) = k
                             .split_once('.')
-                            .ok_or_else(|| format!("Zeile {ln}: '{k}' – erwartet LÜFTER.schlüssel, z. B. cpu.curve.cpu"))?;
+                            .ok_or_else(|| format!("line {ln}: '{k}' – expected FAN.key, e.g. cpu.curve.cpu"))?;
                         let idx = match patches.iter().position(|p| p.0 == fan) {
                             Some(i) => i,
                             None => {
@@ -518,7 +527,7 @@ pub fn from_str(src: &str) -> Result<Config, String> {
                         };
                         let num = || match v {
                             Value::Num(n) => Ok(*n),
-                            _ => Err(t.err(k, "Zahl erwartet")),
+                            _ => Err(t.err(k, "number expected")),
                         };
                         let p = &mut patches[idx].1;
                         match key {
@@ -529,7 +538,7 @@ pub fn from_str(src: &str) -> Result<Config, String> {
                             "hysteresis" => p.hysteresis = Some(num()?),
                             _ => match key.strip_prefix("curve.") {
                                 Some(sen) => p.curves.push((sen.to_string(), points(&t, k, v)?)),
-                                None => return Err(format!("Zeile {ln}: unbekannter Schlüssel '{key}' in '{k}'")),
+                                None => return Err(format!("line {ln}: unknown key '{key}' in '{k}'")),
                             },
                         }
                     }
@@ -537,31 +546,31 @@ pub fn from_str(src: &str) -> Result<Config, String> {
             }
             cfg.profiles.push(ProfileCfg { id: id.to_string(), label, desc, icon, patches });
         } else {
-            return Err(format!("unbekannte Sektion [{}] (erlaubt: daemon, sensor.NAME, fan.NAME, profile.NAME)", t.name));
+            return Err(format!("unknown section [{}] (allowed: daemon, sensor.NAME, fan.NAME, profile.NAME)", t.name));
         }
     }
 
     for f in &cfg.fans {
         for (s, _) in &f.curves {
             if !cfg.sensors.iter().any(|x| &x.name == s) {
-                return Err(format!("[fan.{}]: Sensor '{s}' ist nicht definiert", f.name));
+                return Err(format!("[fan.{}]: sensor '{s}' is not defined", f.name));
             }
         }
     }
     for p in &cfg.profiles {
         for (fan, patch) in &p.patches {
             if !cfg.fans.iter().any(|f| &f.name == fan) {
-                return Err(format!("[profile.{}]: Lüfter '{fan}' ist nicht definiert", p.id));
+                return Err(format!("[profile.{}]: fan '{fan}' is not defined", p.id));
             }
             for (s, _) in &patch.curves {
                 if !cfg.sensors.iter().any(|x| &x.name == s) {
-                    return Err(format!("[profile.{}]: Sensor '{s}' ist nicht definiert", p.id));
+                    return Err(format!("[profile.{}]: sensor '{s}' is not defined", p.id));
                 }
             }
         }
     }
     if cfg.fans.is_empty() {
-        return Err("keine Lüfter ([fan.NAME]) konfiguriert".into());
+        return Err("no fans ([fan.NAME]) configured".into());
     }
     Ok(cfg)
 }

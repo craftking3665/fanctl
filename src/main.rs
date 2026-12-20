@@ -1,9 +1,9 @@
-//! fanctl – Lüftersteuerung für MSI H510M-A PRO (Nuvoton NCT6687D) + NVIDIA-GPU.
+//! fanctl – fan control for hwmon PWM chips (e.g. Nuvoton NCT6687D) + NVIDIA GPUs.
 //!
-//! Ein einziger Thread, keine Abhängigkeiten. Pro Tick (Standard 1 s) werden ein
-//! paar sysfs-Dateien per `pread` gelesen (Handles bleiben offen) und PWM-Werte nur
-//! geschrieben, wenn sie sich ändern. Zwischen den Ticks schläft der Prozess im
-//! `recv` auf dem Steuer-Socket und wacht sofort auf, wenn ein Befehl kommt.
+//! A single thread, no dependencies. Each tick (default 1 s) reads a few sysfs
+//! files with `pread` (handles stay open) and writes PWM values only when they
+//! change. Between ticks the process sleeps in `recv` on the control socket and
+//! wakes up immediately when a command arrives.
 
 mod auto;
 mod calibrate;
@@ -21,38 +21,38 @@ pub const DEFAULT_SOCKET: &str = "/run/fanctl.sock";
 
 fn usage() {
     eprintln!(
-        "fanctl {ver} – Lüftersteuerung
+        "fanctl {ver} – fan control
 
-Benutzung: fanctl [-c CONFIG] BEFEHL
+Usage: fanctl [-c CONFIG] COMMAND
 
-Daemon / Einrichtung:
-  detect                 Gefundene Chips, Sensoren, Lüfter und GPU anzeigen
-  check                  Config prüfen und einmal durchrechnen (schreibt nichts)
-  run [--dry-run]        Regel-Daemon starten (root; --dry-run schreibt nichts)
-  calibrate [KANAL]      Lüfter vermessen: Zuordnung, Max-RPM, Stopp-/Anlauf-PWM (root)
-  restore                Steuerung an BIOS/Treiber zurückgeben (für ExecStopPost)
+Daemon / setup:
+  detect                 Show detected chips, sensors, fans and GPUs
+  check                  Validate the config and evaluate it once (writes nothing)
+  run [--dry-run]        Start the control daemon (root; --dry-run writes nothing)
+  calibrate [CHANNEL]    Measure fans: mapping, max RPM, stop/start PWM (root)
+  restore                Hand control back to BIOS/driver (for ExecStopPost)
 
-Steuerung (an laufenden Daemon):
-  status                 Temperaturen, Lüfter, Modus
-  boost [SEK|off]        Alle Lüfter auf 100 % (Standard 30 s, 0 = bis 'auto')
-  set LÜFTER|all PROZENT [SEK]
-                         Lüfter fest einstellen (optional befristet)
-  auto [LÜFTER|all]      Zurück zur Kurve (beendet auch Boost)
-  profile [NAME]         Profile anzeigen / umschalten (bleibt nach Neustart)
-  json                   Zustand als JSON (für das Panel-Widget)
+Control (talks to the running daemon):
+  status                 Temperatures, fans, mode
+  boost [SEC|off]        All fans to 100 % (default 30 s, 0 = until 'auto')
+  set FAN|all PERCENT [SEC]
+                         Pin a fan to a fixed duty (optionally for a while)
+  auto [FAN|all]         Back to curves (also ends a boost)
+  profile [NAME]         List / switch profiles (persists across reboots)
+  json [brief]           State as JSON (for the panel widget)
 
-Automatik (Profil nach Uhrzeit / Programm, erste passende Regel gewinnt):
-  automation [on|off]    Anzeigen / ein- / ausschalten
-  rules                  Regeln anzeigen (▶ = greift gerade)
-  rule add time VON BIS PROFIL [TAGE]
-                         z. B. rule add time 22:00 07:00 leise mon-fri
-  rule add program NAME PROFIL
-                         z. B. rule add program cs2 gaming · *.exe · @steam
-  rule del|up|down NR    Regel löschen / Priorität ändern
+Automation (profile by time of day / program, first matching rule wins):
+  automation [on|off]    Show / enable / disable
+  rules                  List rules (▶ = currently matching)
+  rule add time FROM TO PROFILE [DAYS]
+                         e.g. rule add time 22:00 07:00 quiet mon-fri
+  rule add program NAME PROFILE
+                         e.g. rule add program cs2 gaming · *.exe · @steam
+  rule del|up|down N     Delete a rule / change its priority
 
-Optionen:
-  -c, --config PFAD      Config-Datei (Standard {cfg})
-  -n, --dry-run          Nur rechnen, nichts schreiben
+Options:
+  -c, --config PATH      Config file (default {cfg})
+  -n, --dry-run          Compute only, write nothing
 ",
         ver = env!("CARGO_PKG_VERSION"),
         cfg = DEFAULT_CONFIG

@@ -1,5 +1,5 @@
-//! NVIDIA-GPU über NVML, zur Laufzeit per dlopen geladen (kein Build-Abhängigkeit,
-//! läuft auch ohne GPU-Treiber). Lüfter setzen braucht root + Treiber ≥ 520.
+//! NVIDIA GPUs via NVML, loaded at runtime with dlopen (no build dependency,
+//! works without a GPU driver too). Setting fans needs root + driver ≥ 520.
 
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
 
@@ -39,23 +39,23 @@ unsafe fn sym<T: Copy>(lib: *mut c_void, name: &CStr) -> Option<T> {
 
 macro_rules! req {
     ($lib:expr, $n:literal) => {
-        sym($lib, $n).ok_or_else(|| format!("NVML-Symbol {:?} fehlt (Treiber zu alt?)", $n))?
+        sym($lib, $n).ok_or_else(|| format!("NVML symbol {:?} missing (driver too old?)", $n))?
     };
 }
 
 impl Nvml {
-    /// Lädt und initialisiert NVML einmal; die Instanz lebt bis Prozessende.
+    /// Loads and initialises NVML once; the instance lives until the process exits.
     pub fn load() -> Result<&'static Nvml, String> {
         unsafe {
             let lib = dlopen(c"libnvidia-ml.so.1".as_ptr(), RTLD_NOW);
             if lib.is_null() {
                 let e = dlerror();
                 let msg = if e.is_null() {
-                    "unbekannt".into()
+                    "unknown".into()
                 } else {
                     CStr::from_ptr(e).to_string_lossy().into_owned()
                 };
-                return Err(format!("libnvidia-ml.so.1 nicht ladbar: {msg}"));
+                return Err(format!("cannot load libnvidia-ml.so.1: {msg}"));
             }
             let init: unsafe extern "C" fn() -> Ret = req!(lib, c"nvmlInit_v2");
             let nv = Nvml {
@@ -81,7 +81,7 @@ impl Nvml {
         } else {
             let s = unsafe { (self.err_str)(r) };
             let msg = if s.is_null() {
-                format!("Fehler {r}")
+                format!("error {r}")
             } else {
                 unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned()
             };
@@ -121,7 +121,7 @@ impl Nvml {
         Ok(s)
     }
     pub fn min_max(&self, d: Device) -> Result<(u32, u32), String> {
-        let f = self.min_max.ok_or("nvmlDeviceGetMinMaxFanSpeed fehlt")?;
+        let f = self.min_max.ok_or("nvmlDeviceGetMinMaxFanSpeed missing")?;
         let (mut lo, mut hi) = (0, 0);
         self.ok(unsafe { f(d, &mut lo, &mut hi) })?;
         Ok((lo, hi))

@@ -17,6 +17,10 @@ Per-fan curves, switchable profiles, time & program automation, and a KDE Plasma
 
 </div>
 
+> [!IMPORTANT]
+> **AI-generated project.** fanctl – the Rust code, the Plasma widget, the configuration and this README – was written by an AI (Claude by Anthropic, via Claude Code) at the request of the repository owner, and tested on a single machine (MSI H510M-A PRO, i9-10900F, RTX 2060).
+> It has not been audited by a human expert. Fan control directly affects hardware temperatures: read the [Safety](#safety) section, watch your temperatures after installing, and use it at your own risk.
+
 ---
 
 ## Highlights
@@ -109,13 +113,13 @@ All client commands (`status`, `boost`, `profile`, …) work against it from a s
 
 Profiles live in the config as `[profile.ID]` and only override what they mention. The calibrated `min` is a floor no profile can go below, and the critical limits apply in every profile.
 
-| Profile | For | What it does |
-|---|---|---|
-| **Balanced** | Everyday use | The calibrated base curves: quiet at idle, cools quickly under load. |
-| **Quiet** | Office, movies, night | CPU fan stays at its minimum up to ~60 °C, slow ramps ignore short load spikes. |
-| **Gaming** | Games | Keeps the GPU below ~72 °C so it holds its boost clock. The case fan follows the GPU. |
-| **CPU Full Load** | Compiling, rendering | Aggressive CPU cooling from 60 °C, 100 % from 80 °C. |
-| **Maximum** | Benchmarks, heat waves | All fans at 100 % permanently. |
+| Profile | ID | For | What it does |
+|---|---|---|---|
+| **Balanced** | `standard` | Everyday use | The calibrated base curves: quiet at idle, cools quickly under load. |
+| **Quiet** | `quiet` | Office, movies, night | CPU fan stays at its minimum up to ~60 °C, slow ramps ignore short load spikes. |
+| **Gaming** | `gaming` | Games | Keeps the GPU below ~72 °C so it holds its boost clock. The case fan follows the GPU. |
+| **CPU Full Load** | `fullload` | Compiling, rendering | Aggressive CPU cooling from 60 °C, 100 % from 80 °C. |
+| **Maximum** | `max` | Benchmarks, heat waves | All fans at 100 % permanently. |
 
 ```bash
 fanctl profile            # list, ▶ = active
@@ -128,7 +132,7 @@ The automation picks the profile for you. Set it up in the widget (*Automation* 
 
 ```bash
 fanctl rules                                     # ▶ = currently matching
-fanctl rule add time 22:00 07:00 leise           # every night (spans midnight)
+fanctl rule add time 22:00 07:00 quiet           # every night (spans midnight)
 fanctl rule add time 08:00 17:00 standard mon-fri
 fanctl rule add program cs2 gaming               # process name as in System Monitor
 fanctl rule add program '*.exe' gaming           # Windows games under Wine / Proton
@@ -140,7 +144,7 @@ fanctl automation off | on
 - **The first matching rule wins.** Without a match, the profile you picked by hand applies.
 - **Program rules linger for 20 s** after the program exits, so loading screens and launcher restarts don't make the fans flip-flop.
 - **Picking a profile by hand pauses the automation** while a rule is active, so your click always wins. The switch turns it back on.
-- **Days:** `mon-fri`, `sat-sun`, `mon,wed,fri`, … (German aliases like `mo-fr` work too).
+- **Days:** `mon-fri`, `sat-sun`, `mon,wed,fri`, …
 - Rules are stored in `/var/lib/fanctl/automation.toml`. The defaults are *Steam game → Gaming* and *23:00–07:00 → Quiet*.
 - The process scan runs every 5 s and costs ~0.3 ms. Process names are cached.
 
@@ -181,7 +185,7 @@ start = 35
 curve.cpu = [[45, 30], [70, 50], [85, 100]]
 curve.gpu = [[50, 30], [70, 60], [80, 100]]   # highest curve wins
 
-[profile.leise]
+[profile.quiet]
 label = "Quiet"
 icon = "audio-volume-low-symbolic"
 cpu.curve.cpu = [[60, 20], [75, 45], [85, 100]]
@@ -213,9 +217,6 @@ fanctl profile [ID]           # list / switch profiles
 fanctl json [brief]           # machine-readable state (used by the widget)
 journalctl -u fanctl -f       # log
 ```
-
-> [!NOTE]
-> The widget and README are in English. CLI messages are currently German.
 
 ## How it works
 
@@ -314,4 +315,4 @@ plasmoid/        KDE Plasma 6 widget (QML)
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Provided as is, without warranty: see the AI notice at the top.

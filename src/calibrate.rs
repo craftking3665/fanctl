@@ -1,10 +1,10 @@
-//! `fanctl calibrate`: misst jeden PWM-Kanal des Mainboard-Chips aus.
-//!   • welcher Drehzahlsensor (fanN) gehört zu welchem pwmN (Header-Zuordnung)
-//!   • Max-RPM, Drehzahl je PWM-Stufe
-//!   • ab wann der Lüfter stehen bleibt und ab wann er wieder anläuft
-//! Daraus werden passende `min`/`start`-Werte für die Config vorgeschlagen.
-//! Sicherheit: CPU > 85 °C → alle Kanäle 100 % und Stopp-Messung abbrechen;
-//! Abbruch (Strg+C) oder Fehler → Ursprungszustand wird wiederhergestellt.
+//! `fanctl calibrate`: measures every PWM channel of the mainboard chip.
+//!   • which tachometer (fanN) belongs to which pwmN (header mapping)
+//!   • max RPM, RPM per PWM step
+//!   • at which duty the fan stops and at which it starts again
+//! From that it suggests matching `min`/`start` values for the config.
+//! Safety: CPU > 85 °C → all channels 100 % and the stop measurement is aborted;
+//! abort (Ctrl+C) or error → the original state is restored.
 
 use crate::config::{Config, FanSrc, SensorSrc};
 use crate::hwmon::{self, Attr};
@@ -43,7 +43,7 @@ impl Drop for Guard {
                 }
             }
         }
-        println!("\nUrsprünglicher Lüfterzustand wiederhergestellt.");
+        println!("\nOriginal fan state restored.");
     }
 }
 
@@ -51,7 +51,7 @@ fn sleep(secs: f64) -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs_f64(secs);
     while Instant::now() < end {
         if sig::stop() {
-            return Err("abgebrochen".into());
+            return Err("aborted".into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -69,10 +69,10 @@ struct Res {
 
 pub fn run(cfg: &Config, only: Option<&str>) -> Result<(), String> {
     if !daemon::is_root() {
-        return Err("calibrate braucht root (sudo)".into());
+        return Err("calibrate needs root (sudo)".into());
     }
     if ipc::request(&cfg.socket, "ping").is_ok() {
-        return Err("der Daemon läuft noch – erst 'sudo systemctl stop fanctl'".into());
+        return Err("the daemon is still running – first 'sudo systemctl stop fanctl'".into());
     }
     sig::install();
 
@@ -87,18 +87,18 @@ pub fn run(cfg: &Config, only: Option<&str>) -> Result<(), String> {
     let dir = hwmon::find_chip(&chip)?;
     let mut nums = hwmon::indices(&dir, "pwm", "");
     if let Some(o) = only {
-        let n: u32 = o.trim_start_matches("pwm").parse().map_err(|_| "Kanal als Zahl angeben, z. B. 'calibrate 3'")?;
+        let n: u32 = o.trim_start_matches("pwm").parse().map_err(|_| "give the channel as a number, e.g. 'calibrate 3'")?;
         nums.retain(|x| *x == n);
     }
     if nums.is_empty() {
-        return Err(format!("keine PWM-Kanäle in {}", dir.display()));
+        return Err(format!("no PWM channels in {}", dir.display()));
     }
     let tachs: Vec<(u32, Attr)> = hwmon::indices(&dir, "fan", "_input")
         .into_iter()
         .filter_map(|n| Attr::open(dir.join(format!("fan{n}_input")), false).ok().map(|a| (n, a)))
         .collect();
 
-    // CPU-Temperatur zur Sicherheit
+    // CPU temperature, for safety
     let cpu = cfg
         .sensors
         .iter()
@@ -131,11 +131,11 @@ pub fn run(cfg: &Config, only: Option<&str>) -> Result<(), String> {
     }
 
     println!(
-        "Kalibriere {} Kanal/Kanäle an {chip} – dauert ca. {} min. Strg+C bricht sicher ab.",
+        "Calibrating {} channel(s) on {chip} – takes about {} min. Ctrl+C aborts safely.",
         g.0.len(),
         g.0.len() * 3 / 2 + 1
     );
-    println!("Alle Kanäle auf 60 % …");
+    println!("All channels to 60 % …");
     g.all(60);
     sleep(8.0)?;
 
@@ -151,18 +151,18 @@ pub fn run(cfg: &Config, only: Option<&str>) -> Result<(), String> {
         let hi = read_all();
         let best = hi.iter().zip(&base).map(|((t, r), (_, b))| (*t, *r, r - b)).max_by_key(|x| x.2);
         let Some((tach, max_rpm, _)) = best.filter(|x| x.2 > 150) else {
-            println!("  kein Lüfter reagiert – Header unbelegt (oder 3-Pin-Lüfter im PWM-Modus)");
+            println!("  no fan responds – header empty (or a 3-pin fan in PWM mode)");
             g.set(i, 60);
             results.push(Res { n, tach: None, max_rpm: 0, stop: None, start: None, table: vec![] });
             continue;
         };
-        println!("  gehört zu fan{tach}: {max_rpm} RPM bei 100 %");
-        let ta = &tachs.iter().find(|x| x.0 == tach).expect("aus Liste").1;
+        println!("  belongs to fan{tach}: {max_rpm} RPM at 100 %");
+        let ta = &tachs.iter().find(|x| x.0 == tach).expect("from list").1;
         let mut table = vec![(100, max_rpm)];
         let mut stop = None;
         for pct in [80u32, 60, 50, 40, 30, 25, 20, 15, 10, 5, 0] {
             if hot() {
-                println!("  CPU über {HOT} °C – Stopp-Messung abgebrochen, alles auf 100 %");
+                println!("  CPU above {HOT} °C – stop measurement aborted, everything to 100 %");
                 g.all(100);
                 sleep(10.0)?;
                 break;
@@ -185,7 +185,7 @@ pub fn run(cfg: &Config, only: Option<&str>) -> Result<(), String> {
                 sleep(5.0)?;
                 let r = ta.read().unwrap_or(0);
                 if r > 0 {
-                    println!("  läuft wieder an ab {pct} % ({r} RPM)");
+                    println!("  starts again from {pct} % ({r} RPM)");
                     start = Some(pct);
                     break;
                 }
@@ -197,33 +197,33 @@ pub fn run(cfg: &Config, only: Option<&str>) -> Result<(), String> {
         results.push(Res { n, tach: Some(tach), max_rpm, stop, start, table });
     }
 
-    println!("\n════════ Ergebnis ════════");
+    println!("\n════════ Result ════════");
     for r in &results {
         let Some(t) = r.tach else {
-            println!("pwm{}: nichts angeschlossen", r.n);
+            println!("pwm{}: nothing connected", r.n);
             continue;
         };
         let low = r.table.iter().filter(|x| x.1 > 0).min_by_key(|x| x.0).copied().unwrap_or((100, r.max_rpm));
         let no_ctl = low.0 <= 30 && low.1 as f64 > r.max_rpm as f64 * 0.85;
         println!(
-            "pwm{} ↔ fan{t}: max {} RPM, niedrigste stabile Stufe {} % = {} RPM, Stopp {}, Anlauf {}{}",
+            "pwm{} ↔ fan{t}: max {} RPM, lowest stable step {} % = {} RPM, stops {}, restarts {}{}",
             r.n,
             r.max_rpm,
             low.0,
             low.1,
-            r.stop.map(|s| format!("bei {s} %")).unwrap_or("nie".into()),
-            r.start.map(|s| format!("ab {s} %")).unwrap_or("–".into()),
-            if no_ctl { "\n   ⚠ Drehzahl kaum regelbar → im BIOS den Header auf PWM/DC umstellen (3-Pin = DC)" } else { "" }
+            r.stop.map(|s| format!("at {s} %")).unwrap_or("never".into()),
+            r.start.map(|s| format!("from {s} %")).unwrap_or("–".into()),
+            if no_ctl { "\n   ⚠ speed barely controllable → switch the header to PWM/DC in the BIOS (3-pin = DC)" } else { "" }
         );
     }
-    println!("\nVorschlag für /etc/fanctl.toml (Kurven aus der Vorlage übernehmen):");
+    println!("\nSuggestion for /etc/fanctl.toml (take the curves from the template):");
     for r in &results {
         let Some(t) = r.tach else { continue };
         let min = match (r.stop, r.start) {
             (Some(s), Some(st)) => (s + 10).max(st),
             (Some(s), None) => s + 15,
-            // Stoppt nie: unterhalb der Lüfter-Untergrenze ändert sich die Drehzahl nicht mehr.
-            // min = niedrigste Stufe, die noch spürbar langsamer ist als die vorherige.
+            // Never stops: below the fan's floor the speed no longer changes.
+            // min = lowest step that is still noticeably slower than the previous one.
             (None, _) => r
                 .table
                 .windows(2)
