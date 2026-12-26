@@ -21,6 +21,9 @@ Per-fan curves, switchable profiles, time & program automation, and a KDE Plasma
 > **AI-generated project.** fanctl – the Rust code, the Plasma widget, the configuration and this README – was written by an AI (Claude by Anthropic, via Claude Code) at the request of the repository owner, and tested on a single machine (MSI H510M-A PRO, i9-10900F, RTX 2060).
 > It has not been audited by a human expert. Fan control directly affects hardware temperatures: read the [Safety](#safety) section, watch your temperatures after installing, and use it at your own risk.
 
+> [!NOTE]
+> **Windows:** a port with the same features lives in [`windows/`](windows/README.md).
+
 ---
 
 ## Highlights
@@ -311,6 +314,7 @@ src/
   sig.rs         signal handling
 dist/            config and systemd service
 plasmoid/        KDE Plasma 6 widget (QML)
+windows/         Windows port (C#): service, CLI and tray icon
 ```
 
 ## License
